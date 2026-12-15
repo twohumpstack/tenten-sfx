@@ -1,5 +1,5 @@
 /*
- * Sakura SFX — dictionary data
+ * Tenten SFX — dictionary data
  * ------------------------------------------------------------
  * One entry per line:
  *   [katakana, romaji, meaning, note, tags]

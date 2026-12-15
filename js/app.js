@@ -346,6 +346,7 @@
       const related = ENTRIES.filter((x) => x !== e && x.tags.some((t) => e.tags.includes(t)))
         .sort((a, b) => b.tags.filter((t) => e.tags.includes(t)).length - a.tags.filter((t) => e.tags.includes(t)).length)
         .slice(0, 6);
+      const longKana = e.kana.replace(/\u3099/g, "").length >= 5;
       return {
         title: `${e.kana} (${e.romaji}) · Tenten SFX`,
         nav: "browse",
@@ -358,7 +359,7 @@
 
         <article class="entry">
           <header class="entry__head">
-            <h1 class="entry__kana" lang="ja">${kanaHtml(e.kana)}</h1>
+            <h1 class="entry__kana${longKana ? " entry__kana--long" : ""}" lang="ja">${kanaHtml(e.kana)}</h1>
             <dl class="entry__readings">
               <div><dt>Hiragana</dt><dd lang="ja">${kanaHtml(e.hira)}</dd></div>
               <div><dt>Romaji</dt><dd>${esc(e.romaji)}</dd></div>
@@ -498,7 +499,8 @@
   function parseHash() {
     const parts = location.hash.replace(/^#\/?/, "").split("/");
     const [page, ...rest] = parts;
-    const arg = decodeURIComponent(rest.join("/"));
+    let arg = rest.join("/");
+    try { arg = decodeURIComponent(arg); } catch {}
     switch (page) {
       case "":
         return views.home();
@@ -581,27 +583,54 @@
     location.hash = `#/sfx/${e.id}`;
   });
 
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  // Aim the rollout pointer triangle at the clicked letter (measured from the panel's padding edge)
+  function positionRolloutPointer(btn, panel) {
+    const box = panel.querySelector(".rollout__panel");
+    if (!btn || !box) return;
+    const b = btn.getBoundingClientRect();
+    const r = box.getBoundingClientRect();
+    const x = b.left + b.width / 2 - (r.left + box.clientLeft);
+    const min = 36;
+    const max = Math.max(min, box.clientWidth - 36);
+    panel.style.setProperty("--pointer-x", `${Math.min(max, Math.max(min, x))}px`);
+  }
+
   // Open a letter's list, switch to another letter, or close it if it's already open
   function toggleRollout(btn) {
     const panel = main.querySelector("#rollout");
-    const wasOpen = btn.getAttribute("aria-expanded") === "true";
+    const wasThisOpen = btn.getAttribute("aria-expanded") === "true";
+    const wasPanelOpen = panel.classList.contains("open");
     main.querySelectorAll("[data-letter]").forEach((b) => b.setAttribute("aria-expanded", "false"));
-    if (wasOpen) {
+    if (wasThisOpen) {
       panel.classList.remove("open");
       return;
     }
     panel.querySelector("[data-rollout]").innerHTML = rolloutHtml(btn.dataset.letter);
     btn.setAttribute("aria-expanded", "true");
-    // point the little triangle at the letter that was clicked
-    const b = btn.getBoundingClientRect();
-    panel.style.setProperty("--pointer-x", `${b.left + b.width / 2 - panel.getBoundingClientRect().left}px`);
+    positionRolloutPointer(btn, panel);
     panel.classList.add("open");
     // once it has finished rolling out, scroll just enough to show all of it
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduce = reduceMotion.matches;
     const show = () => panel.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "nearest" });
-    if (reduce) show();
-    else panel.addEventListener("transitionend", show, { once: true });
+    if (reduce || wasPanelOpen) {
+      show();
+    } else {
+      const onEnd = (ev) => {
+        if (ev.target !== panel || ev.propertyName !== "grid-template-rows") return;
+        panel.removeEventListener("transitionend", onEnd);
+        if (panel.classList.contains("open")) show();
+      };
+      panel.addEventListener("transitionend", onEnd);
+    }
   }
+
+  window.addEventListener("resize", () => {
+    const panel = main.querySelector("#rollout.open");
+    const activeBtn = main.querySelector('[data-letter][aria-expanded="true"]');
+    if (panel && activeBtn) positionRolloutPointer(activeBtn, panel);
+  });
 
   /* ---------- Menu: top bar on desktop, side drawer on small screens ---------- */
   const toggle = document.querySelector(".menu-toggle");
@@ -630,7 +659,7 @@
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") closeMenu();
   });
-  window.matchMedia("(min-width: 48.01em)").addEventListener("change", (m) => m.matches && closeMenu(false));
+  window.matchMedia("(max-width: 48em)").addEventListener("change", (m) => !m.matches && closeMenu(false));
 
   /* ---------- Drifting broken shards ---------- */
   const SHARD_SHAPES = [
@@ -640,7 +669,8 @@
     "polygon(30% 0, 100% 15%, 85% 90%, 0 100%, 10% 40%)",
   ];
   const shards = document.querySelector(".shards");
-  if (shards && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  function initShards() {
+    if (!shards || shards.children.length) return;
     const rand = (min, max) => min + Math.random() * (max - min);
     for (let i = 0; i < 12; i++) {
       const p = document.createElement("span");
@@ -656,6 +686,8 @@
       shards.appendChild(p);
     }
   }
+  if (!reduceMotion.matches) initShards();
+  reduceMotion.addEventListener("change", (m) => !m.matches && initShards());
 
   // First render waits until every script on the page (including an
   // effects.js loaded after this file) is ready to listen for "sfx:render"
